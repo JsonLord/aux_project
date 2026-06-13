@@ -8,6 +8,12 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from simulation_backend.api.deps import get_workspace_id, require_tokens
+from simulation_backend.core.billing import (
+    BillingStore,
+    estimate_test_cost,
+    get_billing_store,
+)
 from simulation_backend.core.job_store import JobStore, get_job_store
 from simulation_backend.core.models import (
     SimulationStatus,
@@ -16,6 +22,10 @@ from simulation_backend.core.models import (
 from simulation_backend.core.orchestrator import (
     SimulationOrchestrator,
     get_orchestrator,
+)
+from simulation_backend.core.persona_manager import (
+    PersonaManager,
+    get_persona_manager,
 )
 
 log = logging.getLogger("simulation_backend.api.simulations")
@@ -32,15 +42,38 @@ def start_simulation(
     body: StartSimulationRequest,
     orchestrator: SimulationOrchestrator = Depends(get_orchestrator),
     job_store: JobStore = Depends(get_job_store),
+    persona_manager: PersonaManager = Depends(get_persona_manager),
+    billing: BillingStore = Depends(get_billing_store),
+    workspace_id: str = Depends(get_workspace_id),
 ) -> SimulationStatus:
     """
     Enqueues a simulation job. Returns immediately with a *job_id* that can
     be polled via GET /api/v1/simulations/{job_id}.
+
+    Cost is metered in tokens: ``TEST_COST_PER_PERSONA_ROUND`` per persona per
+    round. FREE workspaces over their grant get HTTP 402 (upgrade to PRO).
     """
+    # Estimate token cost from the focus group size, then gate before doing work.
+    group = persona_manager.get_group(body.focus_group_id)
+    persona_count = group.agent_count if group else 1
+    rounds = max(body.parameters.max_rounds, 1)
+    cost = estimate_test_cost(persona_count, rounds)
+    require_tokens(billing, workspace_id, cost)
+
     job_id = orchestrator.enqueue(body)
     job = job_store.get(job_id)
     if job is None:
         raise HTTPException(status_code=500, detail="Job creation failed")
+
+    # Charge only once the job is safely enqueued. Refund happens if the job
+    # later fails (see the on-failure hook registered below).
+    billing.charge(workspace_id, cost, operation="test", job_id=job_id)
+    job_store.on_failure(
+        job_id,
+        lambda: billing.refund(
+            workspace_id, cost, operation="refund", job_id=job_id
+        ),
+    )
     return job
 
 
