@@ -529,7 +529,7 @@ def _update_recordings_tab(vids_json: str):
     if not recs:
         return (
             "No recordings found. Make sure Mode 2 is selected and Playwright is installed.",
-            gr.Slider(minimum=0, maximum=0, value=0),
+            gr.Slider(minimum=0, maximum=1, value=0, interactive=False),
             "—",
             None,
             None,
@@ -537,9 +537,13 @@ def _update_recordings_tab(vids_json: str):
 
     first = recs[0]
     vp = first.get("video_path") or ""
+    # If only 1 recording, the slider should be disabled as there's nothing to switch to
+    slider_max = max(1, len(recs) - 1)
+    slider_interactive = len(recs) > 1
+
     return (
         f"✅ {len(recs)} recording(s) available. Use the slider to switch between personas.",
-        gr.Slider(minimum=0, maximum=len(recs) - 1, step=1, value=0),
+        gr.Slider(minimum=0, maximum=slider_max, step=1, value=0, interactive=slider_interactive),
         first.get("persona_name", "—"),
         vp if vp and os.path.exists(vp) else None,
         vp if vp and os.path.exists(vp) else None,
@@ -988,9 +992,9 @@ with gr.Blocks(title="AUX: Usability Testing Suite") as demo:
                 )
             with gr.Row():
                 rec_slider = gr.Slider(
-                    minimum=0, maximum=0, step=1, value=0,
+                    minimum=0, maximum=1, step=1, value=0,
                     label="Persona (use slider to switch)",
-                    interactive=True,
+                    interactive=False,
                 )
             with gr.Row():
                 rec_persona_label = gr.Textbox(
