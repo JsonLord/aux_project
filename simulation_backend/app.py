@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from simulation_backend.api.routers.personas import router as personas_router
 from simulation_backend.api.routers.simulations import router as simulations_router
+from simulation_backend.api.routers.usage import router as usage_router
 from simulation_backend.gradio_ui.interface import build_gradio_app
 
 # ── Logging ────────────────────────────────────────────────────────────────────
@@ -53,6 +54,7 @@ app.add_middleware(
 # ── REST routers ───────────────────────────────────────────────────────────────
 app.include_router(personas_router)
 app.include_router(simulations_router)
+app.include_router(usage_router)
 
 
 @app.get("/health", tags=["Health"])

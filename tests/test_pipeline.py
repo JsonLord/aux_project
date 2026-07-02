@@ -178,8 +178,25 @@ class TestPersonas:
             "preferred_channels": ["email"], "decision_factors": ["price"],
         }
 
-        fake_llm_resp = {"choices": [{"message": {"content": json.dumps([fake_persona])}}]}
-        with patch("ux_sim_app.core.llm.chat", new_callable=AsyncMock) as mock_chat:
+        # generate_personas extracts personas from a create_focus_group tool call.
+        fake_llm_resp = {
+            "choices": [
+                {
+                    "message": {
+                        "tool_calls": [
+                            {
+                                "function": {
+                                    "arguments": json.dumps(
+                                        {"personas": [fake_persona]}
+                                    )
+                                }
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+        with patch("ux_sim_app.core.personas.chat", new_callable=AsyncMock) as mock_chat:
             mock_chat.return_value = fake_llm_resp
             personas = await generate_personas(
                 website_text="Test website",

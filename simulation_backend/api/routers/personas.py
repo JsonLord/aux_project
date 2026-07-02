@@ -9,6 +9,8 @@ from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
+from simulation_backend.api.deps import enforce_batch_limit, get_workspace_id
+from simulation_backend.core.billing import BillingStore, get_billing_store
 from simulation_backend.core.models import (
     FocusGroup,
     GeneratePersonasRequest,
@@ -32,12 +34,18 @@ router = APIRouter(prefix="/api/v1/personas", tags=["Personas"])
 async def generate_personas(
     body: GeneratePersonasRequest,
     pm: PersonaManager = Depends(get_persona_manager),
+    billing: BillingStore = Depends(get_billing_store),
+    workspace_id: str = Depends(get_workspace_id),
 ) -> GeneratePersonasResponse:
     """
     Calls the configured LLM to generate *num_personas* realistic personas
     based on the supplied business description and customer profile.
     Returns the full focus group immediately (synchronous generation).
+
+    FREE workspaces are capped at the Hugging Face free-tier batch size
+    (``max_personas_per_batch``); larger batches require PRO.
     """
+    enforce_batch_limit(billing, workspace_id, body.num_personas)
     try:
         group = await pm.generate_personas(
             business_description=body.business_description,

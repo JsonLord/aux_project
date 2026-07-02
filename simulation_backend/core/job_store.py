@@ -8,17 +8,22 @@ For production use, replace with Redis or a proper task queue.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from datetime import datetime
-from typing import Callable, Coroutine, Dict, Optional
+from typing import Callable, Coroutine, Dict, List, Optional
 
 from simulation_backend.core.models import SimulationMode, SimulationStatus
+
+log = logging.getLogger("simulation_backend.job_store")
 
 
 class JobStore:
     def __init__(self) -> None:
         self._jobs: Dict[str, SimulationStatus] = {}
         self._tasks: Dict[str, asyncio.Task] = {}
+        self._failure_hooks: Dict[str, List[Callable[[], None]]] = {}
+        self._done_hooks: Dict[str, List[Callable[[], None]]] = {}
 
     # ── CRUD ───────────────────────────────────────────────────────────────
 
@@ -59,6 +64,33 @@ class JobStore:
             job.results = results
         job.updated_at = datetime.utcnow()
 
+    # ── Failure hooks ──────────────────────────────────────────────────────
+
+    def on_failure(self, job_id: str, callback: Callable[[], None]) -> None:
+        """Register a callback to run if the job ends in ``failed`` status.
+
+        Used to refund metered tokens when a charged job later fails. Hooks are
+        invoked at most once and are best-effort (exceptions are logged, not
+        raised).
+        """
+        self._failure_hooks.setdefault(job_id, []).append(callback)
+
+    def on_done(self, job_id: str, callback: Callable[[], None]) -> None:
+        """Register a callback to run when the job reaches any terminal state
+        (completed, failed, or cancelled). Used to release per-workspace
+        concurrency slots. Best-effort, runs at most once."""
+        self._done_hooks.setdefault(job_id, []).append(callback)
+
+    def _run_hooks(self, hooks: Dict[str, List[Callable[[], None]]], job_id: str) -> None:
+        for cb in hooks.pop(job_id, []):
+            try:
+                cb()
+            except Exception:  # noqa: BLE001 - hooks must not break teardown
+                log.exception("job hook errored for job %s", job_id)
+
+    def _run_failure_hooks(self, job_id: str) -> None:
+        self._run_hooks(self._failure_hooks, job_id)
+
     # ── Task management ────────────────────────────────────────────────────
 
     def submit(
@@ -72,13 +104,19 @@ class JobStore:
         self._tasks[job_id] = task
 
         def _on_done(t: asyncio.Task) -> None:
-            exc = t.exception()
-            if exc:
+            cancelled = t.cancelled()
+            exc = None if cancelled else t.exception()
+            if cancelled or exc:
                 self.update(
                     job_id,
                     status="failed",
-                    message=str(exc),
+                    message="cancelled" if cancelled else str(exc),
                 )
+                self._run_failure_hooks(job_id)
+            else:
+                self._failure_hooks.pop(job_id, None)
+            # Always release/cleanup, regardless of terminal state.
+            self._run_hooks(self._done_hooks, job_id)
             self._tasks.pop(job_id, None)
 
         task.add_done_callback(_on_done)
