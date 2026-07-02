@@ -37,6 +37,48 @@ FREE_TOKEN_GRANT = 1000
 PRO_MONTHLY_ALLOTMENT = 50_000
 
 
+# ── Plan capacity limits ────────────────────────────────────────────────────────
+#
+# FREE accounts are constrained to what a **Hugging Face Space free tier**
+# ("CPU basic": 2 vCPU · 16 GB RAM · ~50 GB ephemeral disk, sleeps when idle)
+# can actually serve. With ~0.5–1 vCPU per stealth-Chromium session, 2 vCPU
+# realistically supports ~2 concurrent browser sessions, so the free hardware —
+# not just the token grant — is the real ceiling.
+
+@dataclass(frozen=True)
+class PlanLimits:
+    hardware: str               # human-readable hardware label
+    token_grant: int            # included tokens
+    max_browser_sessions: int   # concurrent Mode-2 Chromium sessions
+    max_personas_per_batch: int # personas per generation request
+    max_concurrent_jobs: int    # simultaneous simulations per workspace
+    max_focus_groups: int       # stored panels (ephemeral disk on free Spaces)
+
+
+PLAN_LIMITS: Dict[Plan, PlanLimits] = {
+    Plan.FREE: PlanLimits(
+        hardware="hf-space-cpu-basic-free (2 vCPU · 16 GB · ephemeral)",
+        token_grant=FREE_TOKEN_GRANT,
+        max_browser_sessions=2,
+        max_personas_per_batch=10,
+        max_concurrent_jobs=1,
+        max_focus_groups=5,
+    ),
+    Plan.PRO: PlanLimits(
+        hardware="dedicated worker (8 vCPU · 16 GB)",
+        token_grant=PRO_MONTHLY_ALLOTMENT,
+        max_browser_sessions=8,
+        max_personas_per_batch=50,
+        max_concurrent_jobs=8,
+        max_focus_groups=1000,
+    ),
+}
+
+
+def limits_for(plan: "Plan") -> PlanLimits:
+    return PLAN_LIMITS[plan]
+
+
 # ── Token cost table ────────────────────────────────────────────────────────────
 #
 # Costs are expressed in tokens and reflect the *relative* backend cost of each
@@ -114,10 +156,16 @@ class Account:
         """PRO workspaces are billed for overage rather than hard-blocked."""
         return self.plan is Plan.PRO
 
+    @property
+    def limits(self) -> PlanLimits:
+        """Capacity limits for this account's plan (HF free tier for FREE)."""
+        return PLAN_LIMITS[self.plan]
+
     def can_afford(self, cost: int) -> bool:
         return self.allow_overage or cost <= self.balance
 
     def summary(self) -> Dict[str, object]:
+        lim = self.limits
         return {
             "workspace_id": self.workspace_id,
             "plan": self.plan.value,
@@ -126,6 +174,13 @@ class Account:
             "balance": max(self.balance, 0),
             "overage_tokens": max(-self.balance, 0) if self.allow_overage else 0,
             "blocked": not self.can_afford(1),
+            "limits": {
+                "hardware": lim.hardware,
+                "max_browser_sessions": lim.max_browser_sessions,
+                "max_personas_per_batch": lim.max_personas_per_batch,
+                "max_concurrent_jobs": lim.max_concurrent_jobs,
+                "max_focus_groups": lim.max_focus_groups,
+            },
         }
 
 
@@ -138,6 +193,7 @@ class BillingStore:
         self._lock = threading.RLock()
         self._accounts: Dict[str, Account] = {}
         self._keys: Dict[str, str] = {}   # api_key -> workspace_id
+        self._active_jobs: Dict[str, set] = {}   # workspace_id -> {job_id}
 
     # ── Accounts ───────────────────────────────────────────────────────────
 
@@ -225,6 +281,30 @@ class BillingStore:
                 )
             )
             return acct
+
+    # ── Concurrent-job accounting (per-plan max_concurrent_jobs) ───────────
+
+    def active_job_count(self, workspace_id: str) -> int:
+        with self._lock:
+            return len(self._active_jobs.get(workspace_id, ()))
+
+    def has_job_capacity(self, workspace_id: str) -> bool:
+        with self._lock:
+            acct = self.get_account(workspace_id)
+            return (
+                len(self._active_jobs.get(workspace_id, ()))
+                < acct.limits.max_concurrent_jobs
+            )
+
+    def begin_job(self, workspace_id: str, job_id: str) -> None:
+        with self._lock:
+            self._active_jobs.setdefault(workspace_id, set()).add(job_id)
+
+    def end_job(self, workspace_id: str, job_id: str) -> None:
+        with self._lock:
+            jobs = self._active_jobs.get(workspace_id)
+            if jobs:
+                jobs.discard(job_id)
 
     # ── API keys ───────────────────────────────────────────────────────────
 

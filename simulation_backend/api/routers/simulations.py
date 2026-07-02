@@ -8,7 +8,11 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from simulation_backend.api.deps import get_workspace_id, require_tokens
+from simulation_backend.api.deps import (
+    enforce_job_capacity,
+    get_workspace_id,
+    require_tokens,
+)
 from simulation_backend.core.billing import (
     BillingStore,
     estimate_test_cost,
@@ -53,6 +57,9 @@ def start_simulation(
     Cost is metered in tokens: ``TEST_COST_PER_PERSONA_ROUND`` per persona per
     round. FREE workspaces over their grant get HTTP 402 (upgrade to PRO).
     """
+    # Enforce the plan's concurrent-job cap (Hugging Face free tier = 1).
+    enforce_job_capacity(billing, workspace_id)
+
     # Estimate token cost from the focus group size, then gate before doing work.
     group = persona_manager.get_group(body.focus_group_id)
     persona_count = group.agent_count if group else 1
@@ -65,14 +72,20 @@ def start_simulation(
     if job is None:
         raise HTTPException(status_code=500, detail="Job creation failed")
 
-    # Charge only once the job is safely enqueued. Refund happens if the job
-    # later fails (see the on-failure hook registered below).
+    # Charge once the job is safely enqueued, and track it against the
+    # workspace's concurrent-job budget. Refund + release happen when the job
+    # finishes (failure → refund; any terminal state → release the slot).
     billing.charge(workspace_id, cost, operation="test", job_id=job_id)
+    billing.begin_job(workspace_id, job_id)
     job_store.on_failure(
         job_id,
         lambda: billing.refund(
             workspace_id, cost, operation="refund", job_id=job_id
         ),
+    )
+    job_store.on_done(
+        job_id,
+        lambda: billing.end_job(workspace_id, job_id),
     )
     return job
 

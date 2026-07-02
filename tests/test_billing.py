@@ -15,11 +15,19 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from simulation_backend.core.billing import (  # noqa: E402
     FREE_TOKEN_GRANT,
+    PLAN_LIMITS,
     BillingStore,
     InsufficientTokensError,
     Plan,
     cost_for,
     estimate_test_cost,
+    limits_for,
+)
+from simulation_backend.core.hf_auth import (  # noqa: E402
+    is_hf_token,
+    resolve_hf_workspace,
+    set_token_verifier,
+    workspace_id_for_hf,
 )
 
 
@@ -105,3 +113,68 @@ def test_api_key_maps_to_workspace():
     assert store.workspace_for_key("ak_live_abc") == "ws-42"
     assert store.workspace_for_key("unknown") is None
     assert store.workspace_for_key(None) is None
+
+
+# ── Plan capacity limits (Hugging Face free tier) ───────────────────────────────
+
+def test_free_plan_limits_match_hf_free_tier():
+    free = limits_for(Plan.FREE)
+    assert free.max_browser_sessions == 2      # fits 2 vCPU HF free Space
+    assert free.max_personas_per_batch == 10
+    assert free.max_concurrent_jobs == 1
+    assert "hf-space" in free.hardware
+    pro = limits_for(Plan.PRO)
+    assert pro.max_browser_sessions > free.max_browser_sessions
+    assert pro.max_personas_per_batch > free.max_personas_per_batch
+
+
+def test_account_exposes_plan_limits():
+    store = BillingStore()
+    acct = store.get_account("ws1")
+    assert acct.limits is PLAN_LIMITS[Plan.FREE]
+    store.upgrade("ws1", Plan.PRO)
+    assert store.get_account("ws1").limits is PLAN_LIMITS[Plan.PRO]
+
+
+def test_summary_includes_limits():
+    store = BillingStore()
+    summary = store.get_account("ws1").summary()
+    assert summary["limits"]["max_personas_per_batch"] == 10
+    assert summary["limits"]["max_concurrent_jobs"] == 1
+
+
+def test_concurrent_job_capacity_free_vs_pro():
+    store = BillingStore()
+    assert store.has_job_capacity("ws1") is True
+    store.begin_job("ws1", "j1")
+    # FREE allows only 1 concurrent job.
+    assert store.has_job_capacity("ws1") is False
+    store.end_job("ws1", "j1")
+    assert store.has_job_capacity("ws1") is True
+
+    store.upgrade("ws1", Plan.PRO)
+    for i in range(8):
+        store.begin_job("ws1", f"p{i}")
+    assert store.active_job_count("ws1") == 8
+    assert store.has_job_capacity("ws1") is False  # PRO cap is 8
+
+
+# ── Hugging Face sign-in ────────────────────────────────────────────────────────
+
+def test_hf_token_detection_and_workspace_id():
+    assert is_hf_token("hf_abc123") is True
+    assert is_hf_token("ak_live_x") is False
+    assert is_hf_token(None) is False
+    assert workspace_id_for_hf("LeonGr") == "hf:leongr"
+
+
+def test_resolve_hf_workspace_with_fake_verifier():
+    set_token_verifier(lambda tok: "alice" if tok == "hf_good" else None)
+    try:
+        assert resolve_hf_workspace("hf_good") == "hf:alice"
+        assert resolve_hf_workspace("hf_bad") is None
+        assert resolve_hf_workspace("ak_not_hf") is None  # not an HF token
+    finally:
+        # Restore default to avoid leaking the fake into other tests.
+        from simulation_backend.core.hf_auth import _default_verifier
+        set_token_verifier(_default_verifier)

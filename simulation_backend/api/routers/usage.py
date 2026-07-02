@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from simulation_backend.api.deps import get_workspace_id
 from simulation_backend.core.billing import (
     FREE_TOKEN_GRANT,
+    PLAN_LIMITS,
     PRO_MONTHLY_ALLOTMENT,
     TEST_COST_PER_PERSONA_ROUND,
     TOKEN_COSTS,
@@ -43,6 +44,17 @@ def get_pricing() -> dict:
         "operation_costs": TOKEN_COSTS,
         "test_cost_per_persona_round": TEST_COST_PER_PERSONA_ROUND,
         "currency": "tokens",
+        "plan_limits": {
+            plan.value: {
+                "hardware": lim.hardware,
+                "token_grant": lim.token_grant,
+                "max_browser_sessions": lim.max_browser_sessions,
+                "max_personas_per_batch": lim.max_personas_per_batch,
+                "max_concurrent_jobs": lim.max_concurrent_jobs,
+                "max_focus_groups": lim.max_focus_groups,
+            }
+            for plan, lim in PLAN_LIMITS.items()
+        },
     }
 
 

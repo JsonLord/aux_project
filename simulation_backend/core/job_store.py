@@ -23,6 +23,7 @@ class JobStore:
         self._jobs: Dict[str, SimulationStatus] = {}
         self._tasks: Dict[str, asyncio.Task] = {}
         self._failure_hooks: Dict[str, List[Callable[[], None]]] = {}
+        self._done_hooks: Dict[str, List[Callable[[], None]]] = {}
 
     # ── CRUD ───────────────────────────────────────────────────────────────
 
@@ -74,12 +75,21 @@ class JobStore:
         """
         self._failure_hooks.setdefault(job_id, []).append(callback)
 
-    def _run_failure_hooks(self, job_id: str) -> None:
-        for cb in self._failure_hooks.pop(job_id, []):
+    def on_done(self, job_id: str, callback: Callable[[], None]) -> None:
+        """Register a callback to run when the job reaches any terminal state
+        (completed, failed, or cancelled). Used to release per-workspace
+        concurrency slots. Best-effort, runs at most once."""
+        self._done_hooks.setdefault(job_id, []).append(callback)
+
+    def _run_hooks(self, hooks: Dict[str, List[Callable[[], None]]], job_id: str) -> None:
+        for cb in hooks.pop(job_id, []):
             try:
                 cb()
             except Exception:  # noqa: BLE001 - hooks must not break teardown
-                log.exception("failure hook errored for job %s", job_id)
+                log.exception("job hook errored for job %s", job_id)
+
+    def _run_failure_hooks(self, job_id: str) -> None:
+        self._run_hooks(self._failure_hooks, job_id)
 
     # ── Task management ────────────────────────────────────────────────────
 
@@ -105,6 +115,8 @@ class JobStore:
                 self._run_failure_hooks(job_id)
             else:
                 self._failure_hooks.pop(job_id, None)
+            # Always release/cleanup, regardless of terminal state.
+            self._run_hooks(self._done_hooks, job_id)
             self._tasks.pop(job_id, None)
 
         task.add_done_callback(_on_done)

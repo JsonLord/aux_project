@@ -130,7 +130,46 @@ table is deliberately shaped to make the agentic loop affordable.
 
 ---
 
-## 7. Production hardening (follow-ups)
+## 7. Free tier = Hugging Face Space capacity + HF sign-in
+
+FREE accounts are restricted to what a **Hugging Face Space free tier**
+("CPU basic": 2 vCPU · 16 GB RAM · ~50 GB ephemeral disk, sleeps when idle) can
+actually serve — the hardware, not just the 1,000-token grant, is the ceiling.
+Limits live in `PLAN_LIMITS` (`billing.py`) and are enforced in the API.
+
+| Limit | FREE (HF free Space) | PRO | Enforced in |
+|---|---|---|---|
+| Token grant | 1,000 | 50,000/mo | `require_tokens` → 402 |
+| Concurrent browser sessions | **2** (fits 2 vCPU) | 8 | plan limit / worker pool |
+| Personas per batch | **10** | 50 | `enforce_batch_limit` → 403 |
+| Concurrent simulations | **1** | 8 | `enforce_job_capacity` → 403 |
+| Stored focus groups | 5 (ephemeral disk) | 1,000 | plan limit |
+
+Capacity violations return **HTTP 403** `plan_capacity_exceeded` with the limit
+name, value, plan, and `upgrade_url` — distinct from the **402** token-exhaustion
+response, so clients/agents can tell "out of credits" from "too big for free
+hardware."
+
+### Hugging Face sign-in
+`core/hf_auth.py` resolves a stable `workspace_id = hf:<username>` from either:
+- **`X-HF-User`** header — set by the website after Hugging Face **Space OAuth**
+  (`hf_oauth: true` in the Space README; the Gradio UI reads the user via
+  `gr.LoginButton`/`OAuthProfile`).
+- **`Authorization: Bearer hf_…`** — an HF user token, verified against the Hub
+  via `huggingface_hub.whoami` (the verifier is injectable for tests).
+
+`deps.get_workspace_id` resolution order: `X-HF-User` → HF token → native API key
+→ `anonymous` (dev). Set `AUX_REQUIRE_API_KEY=1` to force sign-in. Every HF user
+gets a FREE workspace automatically on first call, scoped to HF free-tier limits.
+
+**Deployment note:** when hosting the app itself on an HF free Space, also set
+`max_browser_sessions=2` (settings) so the *server's* Mode-2 pool matches the
+free hardware. The per-plan `max_browser_sessions` becomes the authoritative cap
+once browser work moves to dedicated PRO workers (multi-tenant).
+
+---
+
+## 8. Production hardening (follow-ups)
 
 This is an in-memory implementation that proves the structure end-to-end. For
 production:
