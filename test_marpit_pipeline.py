@@ -12,7 +12,7 @@ Tests:
 import sys, os
 sys.path.insert(0, os.path.dirname(__file__))
 
-from ux_sim_app.report.slide_generator import (
+from aux_ux.report.slide_generator import (
     SlideReportData, IssueSlide, StrengthSlide,
     clamp_text, build_markdown, render_html, build_report_data,
 )
@@ -91,7 +91,7 @@ assert "section" in html,               "Missing <section> elements"
 print("✅ HTML structure OK")
 
 # ── 4. Full app import ────────────────────────────────────────────────────────
-from ux_sim_app.ui.app import demo
+from apps.ui.app import demo
 print("✅ Full Gradio app import OK")
 
 # ── 5. build_report_data smoke test ──────────────────────────────────────────

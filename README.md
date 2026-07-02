@@ -74,7 +74,7 @@ The final UX report is generated using **Quarkdown** with reveal.js output. User
 
 2. **Install Python dependencies:**
    ```bash
-   pip install -r ux_sim_app/requirements.txt
+   pip install -r requirements.txt
    ```
 
 3. **Install browser binaries:**
@@ -88,7 +88,7 @@ The final UX report is generated using **Quarkdown** with reveal.js output. User
 Copy the example environment file and add your API keys:
 
 ```bash
-cp ux_sim_app/.env.example ux_sim_app/.env
+cp .env.example .env
 ```
 
 At a minimum, you must provide an `OPENAI_API_KEY`.
@@ -98,7 +98,20 @@ At a minimum, you must provide an `OPENAI_API_KEY`.
 Start the Gradio web server:
 
 ```bash
-python -m ux_sim_app --port 7860
+python -m apps.ui --port 7860
+```
+
+Or launch a device-scoped testing surface:
+
+```bash
+python -m apps.ui.web     --port 7860   # web (desktop) testing
+python -m apps.ui.mobile  --port 7861   # mobile (phone/tablet) testing
+```
+
+To run the FastAPI backend surface instead:
+
+```bash
+python -m apps.api        # REST API + Gradio console at /gradio
 ```
 
 Open `http://localhost:7860` in your browser.

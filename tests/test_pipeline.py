@@ -35,7 +35,7 @@ def _fake_llm_response(content: str = "OK"):
 
 class TestLLMFallback:
     def test_is_retryable_501(self):
-        from ux_sim_app.core.llm import _is_retryable
+        from aux_env.llm import _is_retryable
         # Plain Exception with "501" in message — caught by catch-all keyword check
         err = Exception("501 Not Implemented")
         # The catch-all checks for 'proxy','gateway','timeout','connection','ssl'
@@ -48,24 +48,24 @@ class TestLLMFallback:
         assert _is_retryable(http_err) is True
 
     def test_is_retryable_400(self):
-        from ux_sim_app.core.llm import _is_retryable
+        from aux_env.llm import _is_retryable
         err = Exception("400 Bad Request")
         assert _is_retryable(err) is False
 
     def test_is_retryable_proxy(self):
-        from ux_sim_app.core.llm import _is_retryable
+        from aux_env.llm import _is_retryable
         err = Exception("proxy connection refused")
         assert _is_retryable(err) is True
 
     def test_is_retryable_timeout(self):
-        from ux_sim_app.core.llm import _is_retryable
+        from aux_env.llm import _is_retryable
         err = Exception("read timeout")
         assert _is_retryable(err) is True
 
     @pytest.mark.asyncio
     async def test_chat_returns_dict(self):
         """chat() should return the raw response dict on success."""
-        from ux_sim_app.core import llm
+        from aux_env import llm
 
         fake_resp = {"choices": [{"message": {"content": "hello"}}]}
 
@@ -73,7 +73,7 @@ class TestLLMFallback:
         mock_http_resp.raise_for_status = MagicMock()
         mock_http_resp.json = MagicMock(return_value=fake_resp)
 
-        with patch("ux_sim_app.core.llm._build_fallback_chain", return_value=[
+        with patch("aux_env.llm._build_fallback_chain", return_value=[
             ("test-model", "fake-key", "http://fake")
         ]):
             with patch("httpx.AsyncClient") as mock_cls:
@@ -89,7 +89,7 @@ class TestLLMFallback:
     @pytest.mark.asyncio
     async def test_chat_falls_back_on_501(self):
         """chat() should try the second model when the first raises a 501 error."""
-        from ux_sim_app.core import llm
+        from aux_env import llm
         import httpx
 
         fake_resp = {"choices": [{"message": {"content": "fallback"}}]}
@@ -109,7 +109,7 @@ class TestLLMFallback:
             mock_r.json = MagicMock(return_value=fake_resp)
             return mock_r
 
-        with patch("ux_sim_app.core.llm._build_fallback_chain", return_value=[
+        with patch("aux_env.llm._build_fallback_chain", return_value=[
             ("model-a", "fake-key", "http://fake"),
             ("model-b", "fake-key", "http://fake"),
         ]):
@@ -132,7 +132,7 @@ class TestLLMFallback:
 class TestScraper:
     @pytest.mark.asyncio
     async def test_scrape_returns_result(self):
-        from ux_sim_app.core.scraper import scrape, ScrapeResult
+        from aux_env.scraper import scrape, ScrapeResult
 
         mock_html = """
         <html><head><title>Test Site</title>
@@ -167,7 +167,7 @@ class TestScraper:
 class TestPersonas:
     @pytest.mark.asyncio
     async def test_generate_personas_returns_list(self):
-        from ux_sim_app.core.personas import generate_personas, Persona
+        from aux_personas.personas import generate_personas, Persona
 
         fake_persona = {
             "name": "Alice", "username": "alice99", "age": 28,
@@ -178,8 +178,25 @@ class TestPersonas:
             "preferred_channels": ["email"], "decision_factors": ["price"],
         }
 
-        fake_llm_resp = {"choices": [{"message": {"content": json.dumps([fake_persona])}}]}
-        with patch("ux_sim_app.core.llm.chat", new_callable=AsyncMock) as mock_chat:
+        # generate_personas extracts personas from a create_focus_group tool call.
+        fake_llm_resp = {
+            "choices": [
+                {
+                    "message": {
+                        "tool_calls": [
+                            {
+                                "function": {
+                                    "arguments": json.dumps(
+                                        {"personas": [fake_persona]}
+                                    )
+                                }
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+        with patch("aux_personas.personas.chat", new_callable=AsyncMock) as mock_chat:
             mock_chat.return_value = fake_llm_resp
             personas = await generate_personas(
                 website_text="Test website",
@@ -196,7 +213,7 @@ class TestPersonas:
     @pytest.mark.asyncio
     async def test_generate_personas_with_rwd_context(self):
         """Real-world context should be injected into the prompt."""
-        from ux_sim_app.core.personas import generate_personas
+        from aux_personas.personas import generate_personas
 
         fake_persona = {
             "name": "Bob", "username": "bob", "age": 35,
@@ -228,9 +245,9 @@ class TestPersonas:
             captured_messages.extend(messages)
             return fake_tool_resp
 
-        # personas.py imports chat directly: `from ux_sim_app.core.llm import chat`
+        # personas.py imports chat directly: `from aux_env.llm import chat`
         # so we must patch it at the module where it was imported, not at the source
-        with patch("ux_sim_app.core.personas.chat", side_effect=_capture):
+        with patch("aux_personas.personas.chat", side_effect=_capture):
             await generate_personas(
                 website_text="Test",
                 website_url="https://example.com",
@@ -257,12 +274,12 @@ class TestPersonas:
 
 class TestSlideGenerator:
     def test_clamp_text_exact(self):
-        from ux_sim_app.report.slide_generator import clamp_text
+        from aux_ux.report.slide_generator import clamp_text
         short = "Hello world."
         assert clamp_text(short, 100) == short
 
     def test_clamp_text_truncates_at_word(self):
-        from ux_sim_app.report.slide_generator import clamp_text
+        from aux_ux.report.slide_generator import clamp_text
         text = "The quick brown fox jumps over the lazy dog and then runs away."
         result = clamp_text(text, 20)
         # Result must be shorter than the original
@@ -271,14 +288,14 @@ class TestSlideGenerator:
         assert result.endswith("\u2026") or result.endswith("...")
 
     def test_clamp_text_no_mid_word_cut(self):
-        from ux_sim_app.report.slide_generator import clamp_text
+        from aux_ux.report.slide_generator import clamp_text
         text = "abcdefghij klmnopqrst uvwxyz"
         result = clamp_text(text, 15)
         # Should not cut inside a word
         assert " " not in result.rstrip("...").split()[-1] or result.endswith("...")
 
     def test_build_report_data_returns_dataclass(self):
-        from ux_sim_app.report.slide_generator import build_report_data, SlideReportData
+        from aux_ux.report.slide_generator import build_report_data, SlideReportData
 
         ux_data = {
             "url": "https://example.com",
@@ -316,7 +333,7 @@ class TestSlideGenerator:
 class TestCaptchaGuard:
     @pytest.mark.asyncio
     async def test_guard_returns_clear_on_no_captcha(self):
-        from ux_sim_app.core.captcha_guard import preflight_check, CaptchaGuardResult
+        from aux_env.captcha_guard import preflight_check, CaptchaGuardResult
 
         mock_page = AsyncMock()
         mock_page.goto = AsyncMock()
@@ -332,12 +349,12 @@ class TestCaptchaGuard:
         mock_ctx.storage_state = AsyncMock(return_value={"cookies": []})
 
         # Patch the CloakBrowser / Playwright launch at the point it's called
-        with patch("ux_sim_app.core.captcha_guard.CAPTCHA_ENABLED", True):
+        with patch("aux_env.captcha_guard.CAPTCHA_ENABLED", True):
             # Patch the internal async context manager used to open the browser
             with patch(
-                "ux_sim_app.core.captcha_guard._open_browser_context",
+                "aux_env.captcha_guard._open_browser_context",
                 return_value=mock_ctx,
-            ) if hasattr(__import__("ux_sim_app.core.captcha_guard", fromlist=["_open_browser_context"]), "_open_browser_context") else patch(
+            ) if hasattr(__import__("aux_env.captcha_guard", fromlist=["_open_browser_context"]), "_open_browser_context") else patch(
                 "cloakbrowser.launch_context_async",
                 return_value=mock_ctx,
             ):
@@ -354,13 +371,13 @@ class TestCaptchaGuard:
 class TestRealWorldDataCache:
     def test_cache_key_normalisation(self):
         """Same topic with different casing should produce the same cache key."""
-        from ux_sim_app.integrations.real_world_data import _cache_key
+        from aux_personas.real_world_data import _cache_key
         assert _cache_key("OpenAI") == _cache_key("openai")
         assert _cache_key("  React JS  ") == _cache_key("react js")
 
     def test_cache_hit_returns_same_object(self):
         """A second call with the same topic should return the cached briefing."""
-        from ux_sim_app.integrations import real_world_data as rwd
+        from aux_personas import real_world_data as rwd
 
         # Manually seed the cache
         key = rwd._cache_key("testcache")

@@ -23,7 +23,12 @@ keywords = [
 ]
 packages = [
     { include = "oasis" },
-    { include = "ux_sim_app" },
+    { include = "aux_contracts" },
+    { include = "aux_env" },
+    { include = "aux_personas" },
+    { include = "aux_ux" },
+    { include = "aux_testing" },
+    { include = "apps" },
 ]
 repository = "https://github.com/Greene-ctrl/aux.git"
 
