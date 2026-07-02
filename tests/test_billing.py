@@ -1,7 +1,7 @@
 """
 tests/test_billing.py
 =====================
-Unit tests for token metering & plan enforcement (simulation_backend.core.billing).
+Unit tests for token metering & plan enforcement (apps.api.billing).
 No network or API keys required.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from simulation_backend.core.billing import (  # noqa: E402
+from apps.api.billing import (  # noqa: E402
     FREE_TOKEN_GRANT,
     PLAN_LIMITS,
     BillingStore,
@@ -23,7 +23,7 @@ from simulation_backend.core.billing import (  # noqa: E402
     estimate_test_cost,
     limits_for,
 )
-from simulation_backend.core.hf_auth import (  # noqa: E402
+from apps.api.hf_auth import (  # noqa: E402
     is_hf_token,
     resolve_hf_workspace,
     set_token_verifier,
@@ -176,5 +176,5 @@ def test_resolve_hf_workspace_with_fake_verifier():
         assert resolve_hf_workspace("ak_not_hf") is None  # not an HF token
     finally:
         # Restore default to avoid leaking the fake into other tests.
-        from simulation_backend.core.hf_auth import _default_verifier
+        from apps.api.hf_auth import _default_verifier
         set_token_verifier(_default_verifier)
